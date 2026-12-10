@@ -15,7 +15,7 @@ import { ProcessedUiConfig, UIConfigKeys } from '@/object-types'
 interface UiConfigContextType {
     config: ProcessedUiConfig | null
     isLoading: boolean
-    refreshConfig: () => void
+    refreshConfig: () => Promise<void>
 }
 
 const UiConfigContext = createContext<UiConfigContextType | undefined>(undefined)

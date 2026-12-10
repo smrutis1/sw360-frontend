@@ -24,7 +24,7 @@ export type ProcessedUiConfig = {
 
 // Helper functions to process raw configuration
 export function parseConfigValue(key: UIConfigKeys, value: string): string[] | string | boolean {
-    if (ArrayTypeUIConfigKeys.includes(key)) {
+    if ((ArrayTypeUIConfigKeys as readonly UIConfigKeys[]).includes(key)) {
         if (value === undefined) {
             return []
         }
@@ -35,7 +35,7 @@ export function parseConfigValue(key: UIConfigKeys, value: string): string[] | s
             parsedValues = []
         }
         return parsedValues.map((item) => item.trim()).filter(Boolean)
-    } else if (StringTypeUIConfigKeys.includes(key)) {
+    } else if ((StringTypeUIConfigKeys as readonly UIConfigKeys[]).includes(key)) {
         // Handle string type configurations
         return value || ''
     } else {

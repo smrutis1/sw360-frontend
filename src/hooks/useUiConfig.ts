@@ -55,20 +55,26 @@ export function useUiConfig() {
 
             setIsLoading(true)
             hasFetchedRef.current = true
-            const response = await ApiUtils.GET(apiEndpoint)
-            if (response.status == StatusCodes.OK) {
-                const rawData = (await response.json()) as UiConfiguration
-                const processedData = parseRawUiConfig(rawData)
-                setProcessedConfig({
-                    data: processedData,
-                    timestamp: Date.now(),
-                })
-            } else if (response.status == StatusCodes.UNAUTHORIZED) {
-                dispatchSessionExpiredEvent()
-            } else {
-                setProcessedConfig(null)
+            try {
+                const response = await ApiUtils.GET(apiEndpoint)
+                if (response.status == StatusCodes.OK) {
+                    const rawData = (await response.json()) as UiConfiguration
+                    const processedData = parseRawUiConfig(rawData)
+                    setProcessedConfig({
+                        data: processedData,
+                        timestamp: Date.now(),
+                    })
+                } else if (response.status == StatusCodes.UNAUTHORIZED) {
+                    dispatchSessionExpiredEvent()
+                } else {
+                    setProcessedConfig(null)
+                    ApiUtils.reportError(new Error(`Unable to load UI configuration (${response.status})`))
+                }
+            } catch (error) {
+                ApiUtils.reportError(error)
+            } finally {
+                setIsLoading(false)
             }
-            setIsLoading(false)
         },
         [
             status,
@@ -77,12 +83,97 @@ export function useUiConfig() {
             setProcessedConfig,
         ],
     )
+    const refreshConfigRef = useRef(fetchAndProcessUiConfig)
 
     useEffect(() => {
         if (status === 'authenticated' && !hasFetchedRef.current) {
             fetchAndProcessUiConfig()
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [
+        status,
+    ])
+
+    useEffect(() => {
+        refreshConfigRef.current = fetchAndProcessUiConfig
+    }, [
+        fetchAndProcessUiConfig,
+    ])
+
+    useEffect(() => {
+        if (status !== 'authenticated') {
+            return
+        }
+
+        const controller = new AbortController()
+        let reconnectTimer: ReturnType<typeof setTimeout> | undefined
+        let reconnectDelay = 3000
+
+        const connectToConfigEvents = async () => {
+            try {
+                const response = await ApiUtils.GET('configurations/ui-customization/events', controller.signal, {
+                    Accept: 'text/event-stream',
+                })
+
+                if (response.status === StatusCodes.UNAUTHORIZED) {
+                    dispatchSessionExpiredEvent()
+                    return
+                }
+                if (!response.ok || !response.body) {
+                    throw new Error(`Unable to subscribe to UI configuration events (${response.status})`)
+                }
+
+                const reader = response.body.getReader()
+                const decoder = new TextDecoder()
+                let buffer = ''
+
+                while (!controller.signal.aborted) {
+                    const { value, done } = await reader.read()
+                    if (done) {
+                        break
+                    }
+
+                    buffer += decoder.decode(value, {
+                        stream: true,
+                    })
+                    const eventBlocks = buffer.split(/\r?\n\r?\n/)
+                    buffer = eventBlocks.pop() ?? ''
+
+                    for (const eventBlock of eventBlocks) {
+                        const eventName = eventBlock
+                            .split(/\r?\n/)
+                            .find((line) => line.startsWith('event:'))
+                            ?.slice('event:'.length)
+                            .trim()
+
+                        if (eventName === 'connected' || eventName === 'ui-config-changed') {
+                            void refreshConfigRef.current(true)
+                        }
+                    }
+                }
+                reconnectDelay = 3000
+            } catch (error) {
+                if (!controller.signal.aborted) {
+                    ApiUtils.reportError(error)
+                    reconnectDelay = Math.min(reconnectDelay * 2, 30000)
+                }
+            }
+
+            if (!controller.signal.aborted) {
+                reconnectTimer = setTimeout(() => {
+                    void connectToConfigEvents()
+                }, reconnectDelay)
+            }
+        }
+
+        void connectToConfigEvents()
+
+        return () => {
+            controller.abort()
+            if (reconnectTimer) {
+                clearTimeout(reconnectTimer)
+            }
+        }
     }, [
         status,
     ])
